@@ -16,7 +16,7 @@ import androidx.compose.runtime.snapshots.Snapshot
  * Complex-script layouts are allocated lazily on supported Android versions;
  * ordinary scripts retain the per-cell renderer and its measurement cache.
  */
-internal class TerminalTextPaint(typeface: Typeface, size: Float) : TextPaint() {
+internal class TerminalTextPaint(typeface: Typeface, size: Float, val ligatures: Boolean = false) : TextPaint() {
     val glyphDisplayLists by lazy(LazyThreadSafetyMode.NONE) { GlyphDisplayLists() }
     private val glyphAdvances = FloatArray(512) { Float.NaN }
     val boxDrawing = TerminalBoxDrawing()
@@ -27,6 +27,34 @@ internal class TerminalTextPaint(typeface: Typeface, size: Float) : TextPaint() 
     fun drawAscii(canvas: android.graphics.Canvas, cells: PackedCells, col: Int, width: Float, baseline: Float): Int {
         val glyphs = ascii ?: TerminalAsciiGlyphs().also { ascii = it }
         return glyphs.draw(canvas, this, cells, col, width, baseline)
+    }
+
+    private var runText = CharArray(64)
+
+    /**
+     * Draws columns [start, end) of plain ASCII as one run, so the font's ligatures apply.
+     * Returns false, drawing nothing, when the run has no ligature characters or its
+     * width doesn't match the cell grid (then the caller draws cell by cell).
+     */
+    fun drawLigatures(canvas: android.graphics.Canvas, cells: PackedCells, start: Int, end: Int, x: Float, baseline: Float, cellWidth: Float): Boolean {
+        val count = end - start
+        if (count < 2) return false
+        if (runText.size < count) runText = CharArray(maxOf(count, runText.size * 2))
+        var candidates = 0
+        for (i in 0 until count) {
+            val ch = cells.singleAscii(start + i)
+            if (ch < 0) return false
+            runText[i] = ch.toChar()
+            if (isLigatureChar(ch)) candidates++
+        }
+        if (candidates < 2) return false
+        val skew = textSkewX
+        textSkewX = 0f
+        val advance = measureText(runText, 0, count)
+        textSkewX = skew
+        if (kotlin.math.abs(advance - count * cellWidth) > 0.5f) return false
+        canvas.drawText(runText, 0, count, x, baseline, this)
+        return true
     }
 
     private var shaping: TerminalShaping? = null

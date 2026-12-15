@@ -720,8 +720,9 @@ internal fun TerminalWithAccessibility(
             initialFontSize
         }
     }
-    val requestedPaint = remember(typeface, calculatedFontSize, density) {
-        TerminalTextPaint(typeface, with(density) { calculatedFontSize.toPx() })
+    val ligatures = LocalTerminalLigatures.current
+    val requestedPaint = remember(typeface, calculatedFontSize, density, ligatures) {
+        TerminalTextPaint(typeface, with(density) { calculatedFontSize.toPx() }, ligatures)
     }
     var retainedPaint by remember(terminalEmulator) { mutableStateOf<TerminalTextPaint?>(null) }
     val terminalInversion = remember { TerminalInversion() }
@@ -2262,6 +2263,8 @@ internal fun DrawScope.drawLine(
     var paintedStyle = -1
     var boxRenderer: TerminalBoxDrawing? = null
     val plainForeground = activeSelection == null && detectedUrls == null && !autoDetectUrls && line.semanticSegments.isEmpty()
+    fun hyperlinkAt(c: Int) = detectedUrls?.getOrNull(c) != null ||
+        ((autoDetectUrls || line.semanticSegments.isNotEmpty()) && line.getHyperlinkUrlAt(c, autoDetectUrls) != null)
     var drawnUntil = 0
     for (col in 0 until cells.size) {
         if (col < drawnUntil) continue
@@ -2319,6 +2322,24 @@ internal fun DrawScope.drawLine(
                 renderer.draw(canvas, box.toChar(), x, y, cellWidth, charHeight, paintedArgb, textPaint.textSize, neighboringDashes)
             } else {
                 boxRenderer?.flushRectangles()
+                // Ligatures: draw a run of same-style plain ASCII at once. Underlined, reversed,
+                // struck, selected and linked cells keep the per-cell path, which decorates them.
+                if (textPaint is TerminalTextPaint && textPaint.ligatures && shaped == null && width == 1 && !isSelected && !hyperlink &&
+                    flags and (6 or 32 or 128) == 0 && cells.singleAscii(col) >= 0
+                ) {
+                    val color = cells.foreground(col)
+                    var end = col + 1
+                    while (end < cells.size && cells.width(end) == 1 && cells.singleAscii(end) >= 0 &&
+                        cells.flags(end) == flags && cells.foreground(end) == color && !cells.placeholder(end) &&
+                        activeSelection?.isCellSelected(selectionRow, end, line) != true && !hyperlinkAt(end)
+                    ) {
+                        end++
+                    }
+                    if (textPaint.drawLigatures(canvas, cells, col, end, x, y + charBaseline, charWidth)) {
+                        drawnUntil = end
+                        continue
+                    }
+                }
                 if (android.os.Build.VERSION.SDK_INT >= 31 && shaped == null && plainForeground && width == 1 &&
                     flags and (1 or 6 or 8 or 32 or 128) == 0 && textPaint is TerminalTextPaint && textPaint.usesSystemMonospace && cells.singleAscii(col) >= 0
                 ) {
